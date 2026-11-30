@@ -45,7 +45,20 @@ export function extractDriveFileId(input) {
 }
 
 /**
- * Returns optimized preview and download URLs for Google Drive image
+ * Parses raw input (multiple lines, comma-separated) into array of image URLs/IDs
+ */
+export function parseMultipleDriveInputs(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.filter(Boolean);
+
+  return raw
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/**
+ * Returns optimized preview and download URLs for a single Google Drive image
  */
 export function getDriveImageUrls(input) {
   const isFolder = isDriveFolder(input);
@@ -57,6 +70,7 @@ export function getDriveImageUrls(input) {
       isFolder,
       previewUrl: (!isFolder && input) ? input : null,
       fallbackPreviewUrl: null,
+      altPreviewUrl: null,
       downloadUrl: (!isFolder && input) ? input : null,
       viewUrl: input || null,
     };
@@ -84,7 +98,7 @@ export function generateWhatsAppUrl(fullNumber, message) {
 }
 
 /**
- * Downloads image directly to device via blob or direct link
+ * Downloads a single image to device
  */
 export async function downloadImage(url, filename = 'sister-biodata-photo.jpg') {
   try {
@@ -102,7 +116,7 @@ export async function downloadImage(url, filename = 'sister-biodata-photo.jpg') 
       return { success: true };
     }
   } catch {
-    // CORS or network fallback: direct anchor download or new tab
+    // CORS or network fallback
   }
 
   // Fallback: Open download in new tab
@@ -118,59 +132,90 @@ export async function downloadImage(url, filename = 'sister-biodata-photo.jpg') 
 }
 
 /**
- * Triggers Web Share API to share the actual photo file along with the biodata text.
- * When WhatsApp is selected from the Android share tray, both the image and text are attached!
+ * Fetches a single image from Drive candidate URLs as a File object
  */
-export async function shareImageOrBiodata({ title, text, imageUrls }) {
-  if (!navigator.share) {
-    return { supported: false, error: 'Web Share API not supported on this browser' };
-  }
+async function fetchSingleDriveFile(input, index = 1) {
+  const driveInfo = getDriveImageUrls(input);
+  const candidates = [
+    driveInfo.previewUrl,
+    driveInfo.fallbackPreviewUrl,
+    driveInfo.altPreviewUrl,
+  ].filter(Boolean);
 
-  // Normalize candidate URLs
-  const urls = Array.isArray(imageUrls)
-    ? imageUrls
-    : (imageUrls ? [imageUrls] : []);
-
-  let file = null;
-
-  // Attempt to fetch image blob across candidate URLs
-  for (const url of urls) {
-    if (!url) continue;
+  for (const url of candidates) {
     try {
       const response = await fetch(url, { mode: 'cors' });
       if (response.ok) {
         const blob = await response.blob();
-        if (blob.size > 0) {
+        if (blob && blob.size > 0) {
           const mimeType = blob.type && blob.type.startsWith('image/')
             ? blob.type
             : 'image/jpeg';
           const ext = mimeType === 'image/png' ? 'png' : 'jpg';
-          file = new File([blob], `biodata-photo.${ext}`, { type: mimeType });
-          break;
+          return new File([blob], `biodata-photo-${index}.${ext}`, { type: mimeType });
         }
       }
     } catch {
-      // Continue to next URL candidate
+      // try next candidate
     }
   }
+  return null;
+}
+
+/**
+ * Fetches multiple images in parallel and returns array of valid File objects
+ */
+export async function fetchMultipleDriveFiles(inputs) {
+  const list = parseMultipleDriveInputs(inputs);
+  if (list.length === 0) return [];
+
+  const promises = list.map((item, idx) => fetchSingleDriveFile(item, idx + 1));
+  const results = await Promise.allSettled(promises);
+
+  return results
+    .filter((r) => r.status === 'fulfilled' && r.value !== null)
+    .map((r) => r.value);
+}
+
+/**
+ * Triggers Web Share API to share MULTIPLE photo files along with the biodata text.
+ * When WhatsApp is selected from Android share tray, ALL photos and text are attached together!
+ */
+export async function shareMultipleImagesAndBiodata({ title, text, driveInputs }) {
+  if (!navigator.share) {
+    return { supported: false, error: 'Web Share API not supported on this browser' };
+  }
+
+  // Fetch all images concurrently
+  const files = await fetchMultipleDriveFiles(driveInputs);
 
   try {
-    // 1. Try sharing File + Text (Supported on Android Chrome/Edge)
-    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    // 1. Share multiple files + text if supported
+    if (files.length > 0 && navigator.canShare && navigator.canShare({ files })) {
       await navigator.share({
         title: title || "Sister's Matrimonial Biodata",
         text,
-        files: [file],
+        files,
       });
-      return { supported: true, shared: true, attachedFile: true };
+      return { supported: true, shared: true, attachedCount: files.length };
     }
 
-    // 2. Fallback: Share Text only
+    // 2. Fallback: try sharing first file only if multiple files not supported
+    if (files.length > 0 && navigator.canShare && navigator.canShare({ files: [files[0]] })) {
+      await navigator.share({
+        title: title || "Sister's Matrimonial Biodata",
+        text,
+        files: [files[0]],
+      });
+      return { supported: true, shared: true, attachedCount: 1 };
+    }
+
+    // 3. Fallback: Share text only
     await navigator.share({
       title: title || "Sister's Matrimonial Biodata",
       text,
     });
-    return { supported: true, shared: true, attachedFile: false };
+    return { supported: true, shared: true, attachedCount: 0 };
   } catch (err) {
     if (err.name === 'AbortError') {
       return { supported: true, cancelled: true };

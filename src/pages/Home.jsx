@@ -11,26 +11,84 @@ import {
   RotateCcw,
   CheckCircle2,
   AlertCircle,
-  HelpCircle,
-  Info
+  Info,
+  Layers
 } from 'lucide-react';
 import { processRecipientNumber } from '../utils/phoneValidation';
 import {
+  parseMultipleDriveInputs,
   getDriveImageUrls,
   generateWhatsAppUrl,
   downloadImage,
-  shareImageOrBiodata,
+  shareMultipleImagesAndBiodata,
+  isDriveFolder,
 } from '../utils/whatsapp';
 import ImagePreviewModal from '../components/ImagePreviewModal';
+
+function SinglePhotoCard({ urlOrId, index, total, onPreview }) {
+  const [activeUrlIndex, setActiveUrlIndex] = useState(0);
+  const [hasError, setHasError] = useState(false);
+
+  const driveInfo = useMemo(() => getDriveImageUrls(urlOrId), [urlOrId]);
+  const candidates = useMemo(() => {
+    return [
+      driveInfo.previewUrl,
+      driveInfo.fallbackPreviewUrl,
+      driveInfo.altPreviewUrl,
+    ].filter(Boolean);
+  }, [driveInfo]);
+
+  const handleError = () => {
+    if (activeUrlIndex < candidates.length - 1) {
+      setActiveUrlIndex((i) => i + 1);
+    } else {
+      setHasError(true);
+    }
+  };
+
+  const currentUrl = candidates[activeUrlIndex];
+
+  return (
+    <div
+      onClick={() => onPreview(currentUrl)}
+      className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center cursor-pointer group hover:border-slate-700 transition"
+      style={{ height: total === 1 ? '180px' : '140px' }}
+    >
+      {total > 1 && (
+        <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded-md bg-slate-900/90 text-[10px] font-bold text-emerald-400 border border-slate-700/60 shadow">
+          #{index + 1}
+        </span>
+      )}
+
+      <span className="absolute bottom-1.5 right-1.5 z-10 p-1 rounded-md bg-slate-900/80 text-slate-300 opacity-0 group-hover:opacity-100 transition shadow">
+        <Eye className="w-3.5 h-3.5" />
+      </span>
+
+      {!hasError && currentUrl ? (
+        <img
+          src={currentUrl}
+          alt={`Sister's Photo ${index + 1}`}
+          onError={handleError}
+          className="w-full h-full object-cover rounded-xl"
+          loading="lazy"
+        />
+      ) : (
+        <div className="p-3 text-center space-y-1">
+          <AlertCircle className="w-5 h-5 text-amber-400 mx-auto" />
+          <p className="text-[10px] text-slate-400">Protected link</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Home({ biodata, driveUrl, countryCode, onNavigateSettings }) {
   const [recipientInput, setRecipientInput] = useState('');
   const [isEditingBiodata, setIsEditingBiodata] = useState(false);
   const [tempBiodata, setTempBiodata] = useState(biodata);
-  const [imageError, setImageError] = useState(false);
-  const [activeUrlIndex, setActiveUrlIndex] = useState(0);
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [previewModalUrl, setPreviewModalUrl] = useState(null);
   const [actionNotice, setActionNotice] = useState(null);
+  const [isSharing, setIsSharing] = useState(false);
 
   // Sync tempBiodata if saved biodata updates from settings
   React.useEffect(() => {
@@ -42,31 +100,14 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
     return processRecipientNumber(recipientInput, countryCode);
   }, [recipientInput, countryCode]);
 
-  // Google Drive URLs
-  const driveInfo = useMemo(() => {
-    return getDriveImageUrls(driveUrl);
+  // Parse all photo inputs
+  const photoInputs = useMemo(() => {
+    return parseMultipleDriveInputs(driveUrl);
   }, [driveUrl]);
 
-  const candidateUrls = useMemo(() => {
-    return [
-      driveInfo.previewUrl,
-      driveInfo.fallbackPreviewUrl,
-      driveInfo.altPreviewUrl,
-    ].filter(Boolean);
-  }, [driveInfo]);
-
-  React.useEffect(() => {
-    setImageError(false);
-    setActiveUrlIndex(0);
-  }, [driveUrl]);
-
-  const handleImageError = () => {
-    if (activeUrlIndex < candidateUrls.length - 1) {
-      setActiveUrlIndex((prev) => prev + 1);
-    } else {
-      setImageError(true);
-    }
-  };
+  const hasFolderLink = useMemo(() => {
+    return photoInputs.some((link) => isDriveFolder(link));
+  }, [photoInputs]);
 
   // Display notice helper
   const showNotice = (msg, type = 'success') => {
@@ -74,53 +115,68 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
     setTimeout(() => setActionNotice(null), 4000);
   };
 
-  // Image actions
-  const handleDownloadImage = async () => {
-    if (!driveInfo.previewUrl && !driveInfo.downloadUrl) {
-      showNotice('Please configure Google Drive photo in Settings first.', 'error');
+  // Download all photos to device
+  const handleDownloadAllImages = async () => {
+    if (photoInputs.length === 0) {
+      showNotice('Please configure Google Drive photo(s) in Settings first.', 'error');
       return;
     }
-    const targetUrl = driveInfo.downloadUrl || driveInfo.previewUrl;
-    const res = await downloadImage(targetUrl, 'sister-biodata-photograph.jpg');
-    if (res.success) {
-      showNotice('Photograph downloaded to device gallery/downloads!');
+
+    let downloadedCount = 0;
+    for (let i = 0; i < photoInputs.length; i++) {
+      const info = getDriveImageUrls(photoInputs[i]);
+      const targetUrl = info.downloadUrl || info.previewUrl;
+      if (targetUrl) {
+        const res = await downloadImage(targetUrl, `sister-biodata-photo-${i + 1}.jpg`);
+        if (res.success) downloadedCount++;
+      }
     }
+
+    showNotice(
+      downloadedCount > 1
+        ? `Downloaded ${downloadedCount} photos to device downloads/gallery!`
+        : 'Photograph downloaded to device downloads/gallery!'
+    );
   };
 
-  const [isSharing, setIsSharing] = useState(false);
-
-  // Method 1: Share Photo + Biodata directly to WhatsApp via Web Share API
+  // Method 1: Share Multiple Photos + Biodata directly to WhatsApp
   const handleShareToWhatsApp = async () => {
+    if (photoInputs.length === 0) {
+      showNotice('Please add at least one Google Drive photograph in Settings.', 'error');
+      return;
+    }
+
     setIsSharing(true);
     try {
-      // If phone number entered, copy it to clipboard for convenience
+      // Auto copy phone number if available
       if (phoneValidation.isValid && navigator.clipboard) {
         try {
           await navigator.clipboard.writeText(phoneValidation.fullNumber);
           showNotice(`Number +${phoneValidation.fullNumber} copied! Choose WhatsApp to share.`);
         } catch {
-          // Clipboard write optional
+          // ignore clipboard errors
         }
       }
 
-      const res = await shareImageOrBiodata({
+      const res = await shareMultipleImagesAndBiodata({
         title: "Sister's Matrimonial Biodata",
         text: tempBiodata,
-        imageUrls: candidateUrls,
+        driveInputs: photoInputs,
       });
 
       if (res.shared) {
-        showNotice(
-          res.attachedFile
-            ? 'Photograph and biodata loaded together into WhatsApp!'
-            : 'Biodata shared to WhatsApp!'
-        );
+        if (res.attachedCount > 1) {
+          showNotice(`Loaded ${res.attachedCount} photos and biodata together into WhatsApp!`);
+        } else if (res.attachedCount === 1) {
+          showNotice('Photograph and biodata loaded together into WhatsApp!');
+        } else {
+          showNotice('Biodata shared to WhatsApp!');
+        }
       } else if (res.cancelled) {
         // User closed share sheet
       } else {
-        // Web Share not supported (e.g. desktop), fallback to wa.me + download photo
-        showNotice('Web Share not supported on this device. Opening chat link & downloading photo...', 'info');
-        handleDownloadImage();
+        // Fallback for desktop/unsupported browser
+        showNotice('Web Share not supported on this browser. Opening WhatsApp chat...', 'info');
         handleOpenWhatsApp();
       }
     } catch {
@@ -130,9 +186,7 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
     }
   };
 
-  const handleShareImage = handleShareToWhatsApp;
-
-  // Open WhatsApp
+  // Open Direct WhatsApp chat via wa.me (Text only)
   const handleOpenWhatsApp = () => {
     if (!phoneValidation.isValid) {
       showNotice('Please enter a valid WhatsApp phone number.', 'error');
@@ -221,20 +275,24 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
         )}
       </div>
 
-      {/* 2. Photograph Section */}
+      {/* 2. Photograph Section (Supports Multiple Photos) */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
             <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Sister's Photograph</span>
+            <span>Sister's Photograph{photoInputs.length > 1 ? 's' : ''}</span>
+            {photoInputs.length > 1 && (
+              <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/15 px-1.5 py-0.5 rounded-full">
+                {photoInputs.length}
+              </span>
+            )}
           </div>
-          {driveUrl ? (
+          {photoInputs.length > 0 ? (
             <button
-              onClick={() => setIsPreviewOpen(true)}
-              className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-semibold"
+              onClick={onNavigateSettings}
+              className="text-xs text-slate-400 hover:text-emerald-400 font-semibold"
             >
-              <Eye className="w-3.5 h-3.5" />
-              <span>Full View</span>
+              Edit Links
             </button>
           ) : (
             <button
@@ -246,14 +304,14 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
           )}
         </div>
 
-        {/* Image Card Container */}
-        {driveUrl ? (
-          driveInfo.isFolder ? (
+        {/* Image Grid / Card Container */}
+        {photoInputs.length > 0 ? (
+          hasFolderLink ? (
             <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-center space-y-2">
               <AlertCircle className="w-6 h-6 text-amber-400 mx-auto" />
               <p className="text-xs font-semibold text-amber-200">Google Drive Folder Configured</p>
               <p className="text-[11px] text-slate-300">
-                You pasted a folder link containing multiple images. Please open Settings and paste the specific photo link.
+                You pasted a folder link. Google Drive requires the link to individual photo files. Open Settings and paste each photo link on a new line.
               </p>
               <button
                 onClick={onNavigateSettings}
@@ -264,44 +322,42 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center min-h-[170px] max-h-[220px]">
-                {!imageError && candidateUrls.length > 0 ? (
-                  <img
-                    src={candidateUrls[activeUrlIndex]}
-                    alt="Sister's Photograph"
-                    onError={handleImageError}
-                    className="w-full h-48 object-cover rounded-xl"
-                    loading="lazy"
+              {/* Photo(s) Preview Grid */}
+              <div
+                className={`grid gap-2.5 ${
+                  photoInputs.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                }`}
+              >
+                {photoInputs.map((urlOrId, idx) => (
+                  <SinglePhotoCard
+                    key={idx}
+                    urlOrId={urlOrId}
+                    index={idx}
+                    total={photoInputs.length}
+                    onPreview={(url) => setPreviewModalUrl(url)}
                   />
-                ) : (
-                  <div className="p-4 text-center space-y-1.5">
-                    <AlertCircle className="w-6 h-6 text-amber-400 mx-auto" />
-                    <p className="text-xs font-semibold text-slate-300">Google Drive Preview Protected</p>
-                    <p className="text-[11px] text-slate-400 leading-tight">
-                      Ensure the photo's sharing is set to "Anyone with the link can view". You can still download or share it below.
-                    </p>
-                  </div>
-                )}
+                ))}
               </div>
 
-              {/* Image Action Buttons */}
+              {/* Photo Action Buttons */}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={handleDownloadImage}
+                  onClick={handleDownloadAllImages}
                   className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700/80 active:scale-95 text-slate-200 text-xs font-semibold transition border border-slate-700"
                 >
                   <Download className="w-4 h-4 text-emerald-400" />
-                  <span>Download Photo</span>
+                  <span>Download {photoInputs.length > 1 ? `All (${photoInputs.length})` : 'Photo'}</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={handleShareImage}
+                  onClick={handleShareToWhatsApp}
+                  disabled={isSharing}
                   className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700/80 active:scale-95 text-slate-200 text-xs font-semibold transition border border-slate-700"
                 >
                   <Share2 className="w-4 h-4 text-emerald-400" />
-                  <span>Share via Device</span>
+                  <span>Share {photoInputs.length > 1 ? `${photoInputs.length} Photos` : 'Photo'}</span>
                 </button>
               </div>
             </div>
@@ -309,12 +365,12 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
         ) : (
           <div className="p-4 rounded-xl border border-dashed border-slate-800 text-center space-y-2 bg-slate-950/40">
             <ImageIcon className="w-7 h-7 text-slate-600 mx-auto" />
-            <p className="text-xs text-slate-400">No Google Drive photograph configured yet.</p>
+            <p className="text-xs text-slate-400">No Google Drive photographs configured yet.</p>
             <button
               onClick={onNavigateSettings}
               className="text-xs font-semibold text-emerald-400 hover:underline"
             >
-              Add Google Drive Image Link &rarr;
+              Add Google Drive Image Link(s) &rarr;
             </button>
           </div>
         )}
@@ -370,7 +426,7 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
 
       {/* 4. Action Buttons */}
       <div className="space-y-2.5 pt-1">
-        {/* Primary Method 1: Share to WhatsApp with Photo Attached */}
+        {/* Primary Method 1: Share to WhatsApp with Multiple Photos Attached */}
         <button
           type="button"
           onClick={handleShareToWhatsApp}
@@ -378,7 +434,11 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
           className="w-full py-4 px-5 rounded-2xl flex items-center justify-center gap-2.5 font-bold text-base shadow-lg transition-all active:scale-[0.98] bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white shadow-emerald-950/40 cursor-pointer"
         >
           <Share2 className="w-5 h-5 shrink-0" />
-          <span>{isSharing ? 'Attaching Photograph...' : 'Share to WhatsApp (Photo + Biodata)'}</span>
+          <span>
+            {isSharing
+              ? `Attaching ${photoInputs.length} Photo${photoInputs.length === 1 ? '' : 's'}...`
+              : `Share to WhatsApp (${photoInputs.length > 1 ? `${photoInputs.length} Photos` : 'Photo'} + Biodata)`}
+          </span>
         </button>
 
         {/* Secondary: Open WhatsApp Chat directly via wa.me (Text only) */}
@@ -400,18 +460,18 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
         <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
           <Info className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <p className="leading-normal">
-            <strong className="text-slate-200">Share to WhatsApp</strong> attaches the actual photo file along with the biodata text directly in the WhatsApp message on your Android phone.
+            <strong className="text-slate-200">Share to WhatsApp</strong> attaches all {photoInputs.length > 1 ? `${photoInputs.length} photos` : 'photos'} simultaneously along with the matrimonial biodata into WhatsApp on your Android phone.
           </p>
         </div>
       </div>
 
       {/* Fullscreen Image Preview Modal */}
       <ImagePreviewModal
-        isOpen={isPreviewOpen}
-        onClose={() => setIsPreviewOpen(false)}
-        imageUrl={driveInfo.previewUrl}
-        onDownload={handleDownloadImage}
-        onShare={handleShareImage}
+        isOpen={Boolean(previewModalUrl)}
+        onClose={() => setPreviewModalUrl(null)}
+        imageUrl={previewModalUrl}
+        onDownload={() => downloadImage(previewModalUrl)}
+        onShare={handleShareToWhatsApp}
       />
     </div>
   );
