@@ -1,11 +1,24 @@
 /**
+ * Checks if the provided Google Drive URL is a folder link rather than an individual file
+ */
+export function isDriveFolder(input) {
+  if (!input) return false;
+  return /\/folders\/[a-zA-Z0-9_-]+/.test(input.trim());
+}
+
+/**
  * Extracts Google Drive File ID from URL or ID string
  */
 export function extractDriveFileId(input) {
   if (!input) return null;
   const trimmed = input.trim();
 
-  // Pattern matches:
+  // If it's a folder, do not treat as an image file ID
+  if (isDriveFolder(trimmed)) {
+    return null;
+  }
+
+  // Pattern matches individual file:
   // - https://drive.google.com/file/d/FILE_ID/...
   // - https://drive.google.com/open?id=FILE_ID
   // - https://drive.google.com/uc?id=FILE_ID
@@ -23,7 +36,7 @@ export function extractDriveFileId(input) {
     }
   }
 
-  // If input itself is an ID (alphanumeric, dashes, underscores, length > 15)
+  // If input itself is a raw ID (alphanumeric, dashes, underscores, length >= 20)
   if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) {
     return trimmed;
   }
@@ -32,23 +45,29 @@ export function extractDriveFileId(input) {
 }
 
 /**
- * Returns optimized preview URL for Google Drive image
+ * Returns optimized preview and download URLs for Google Drive image
  */
 export function getDriveImageUrls(input) {
+  const isFolder = isDriveFolder(input);
   const fileId = extractDriveFileId(input);
+
   if (!fileId) {
     return {
       fileId: null,
-      previewUrl: input || null,
-      downloadUrl: input || null,
-      directUrl: input || null,
+      isFolder,
+      previewUrl: (!isFolder && input) ? input : null,
+      fallbackPreviewUrl: null,
+      downloadUrl: (!isFolder && input) ? input : null,
+      viewUrl: input || null,
     };
   }
 
   return {
     fileId,
+    isFolder: false,
     previewUrl: `https://lh3.googleusercontent.com/d/${fileId}`,
     fallbackPreviewUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`,
+    altPreviewUrl: `https://drive.google.com/uc?export=view&id=${fileId}`,
     downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
     viewUrl: `https://drive.google.com/file/d/${fileId}/view?usp=sharing`,
   };

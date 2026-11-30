@@ -28,6 +28,7 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
   const [isEditingBiodata, setIsEditingBiodata] = useState(false);
   const [tempBiodata, setTempBiodata] = useState(biodata);
   const [imageError, setImageError] = useState(false);
+  const [activeUrlIndex, setActiveUrlIndex] = useState(0);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [actionNotice, setActionNotice] = useState(null);
 
@@ -45,6 +46,27 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
   const driveInfo = useMemo(() => {
     return getDriveImageUrls(driveUrl);
   }, [driveUrl]);
+
+  const candidateUrls = useMemo(() => {
+    return [
+      driveInfo.previewUrl,
+      driveInfo.fallbackPreviewUrl,
+      driveInfo.altPreviewUrl,
+    ].filter(Boolean);
+  }, [driveInfo]);
+
+  React.useEffect(() => {
+    setImageError(false);
+    setActiveUrlIndex(0);
+  }, [driveUrl]);
+
+  const handleImageError = () => {
+    if (activeUrlIndex < candidateUrls.length - 1) {
+      setActiveUrlIndex((prev) => prev + 1);
+    } else {
+      setImageError(true);
+    }
+  };
 
   // Display notice helper
   const showNotice = (msg, type = 'success') => {
@@ -198,48 +220,64 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
 
         {/* Image Card Container */}
         {driveUrl ? (
-          <div className="space-y-3">
-            <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center min-h-[170px] max-h-[220px]">
-              {!imageError ? (
-                <img
-                  src={driveInfo.previewUrl}
-                  alt="Sister's Photograph"
-                  onError={() => setImageError(true)}
-                  className="w-full h-48 object-cover rounded-xl"
-                  loading="lazy"
-                />
-              ) : (
-                <div className="p-4 text-center space-y-1.5">
-                  <AlertCircle className="w-6 h-6 text-amber-400 mx-auto" />
-                  <p className="text-xs font-semibold text-slate-300">Google Drive Preview Protected</p>
-                  <p className="text-[11px] text-slate-400 leading-tight">
-                    Ensure the file sharing is set to "Anyone with the link can view". You can still download and share using the buttons below.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Image Action Buttons */}
-            <div className="grid grid-cols-2 gap-2">
+          driveInfo.isFolder ? (
+            <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-center space-y-2">
+              <AlertCircle className="w-6 h-6 text-amber-400 mx-auto" />
+              <p className="text-xs font-semibold text-amber-200">Google Drive Folder Configured</p>
+              <p className="text-[11px] text-slate-300">
+                You pasted a folder link containing multiple images. Please open Settings and paste the specific photo link.
+              </p>
               <button
-                type="button"
-                onClick={handleDownloadImage}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700/80 active:scale-95 text-slate-200 text-xs font-semibold transition border border-slate-700"
+                onClick={onNavigateSettings}
+                className="text-xs font-semibold text-emerald-400 hover:underline inline-block pt-1"
               >
-                <Download className="w-4 h-4 text-emerald-400" />
-                <span>Download Photo</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleShareImage}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700/80 active:scale-95 text-slate-200 text-xs font-semibold transition border border-slate-700"
-              >
-                <Share2 className="w-4 h-4 text-emerald-400" />
-                <span>Share via Device</span>
+                Open Settings &rarr;
               </button>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center min-h-[170px] max-h-[220px]">
+                {!imageError && candidateUrls.length > 0 ? (
+                  <img
+                    src={candidateUrls[activeUrlIndex]}
+                    alt="Sister's Photograph"
+                    onError={handleImageError}
+                    className="w-full h-48 object-cover rounded-xl"
+                    loading="lazy"
+                  />
+                ) : (
+                  <div className="p-4 text-center space-y-1.5">
+                    <AlertCircle className="w-6 h-6 text-amber-400 mx-auto" />
+                    <p className="text-xs font-semibold text-slate-300">Google Drive Preview Protected</p>
+                    <p className="text-[11px] text-slate-400 leading-tight">
+                      Ensure the photo's sharing is set to "Anyone with the link can view". You can still download or share it below.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Image Action Buttons */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadImage}
+                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700/80 active:scale-95 text-slate-200 text-xs font-semibold transition border border-slate-700"
+                >
+                  <Download className="w-4 h-4 text-emerald-400" />
+                  <span>Download Photo</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleShareImage}
+                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700/80 active:scale-95 text-slate-200 text-xs font-semibold transition border border-slate-700"
+                >
+                  <Share2 className="w-4 h-4 text-emerald-400" />
+                  <span>Share via Device</span>
+                </button>
+              </div>
+            </div>
+          )
         ) : (
           <div className="p-4 rounded-xl border border-dashed border-slate-800 text-center space-y-2 bg-slate-950/40">
             <ImageIcon className="w-7 h-7 text-slate-600 mx-auto" />

@@ -32,10 +32,29 @@ export default function Settings({
     return getDriveImageUrls(formDriveUrl);
   }, [formDriveUrl]);
 
-  // Reset img error when drive url changes
+  const candidateUrls = useMemo(() => {
+    return [
+      driveInfo.previewUrl,
+      driveInfo.fallbackPreviewUrl,
+      driveInfo.altPreviewUrl,
+    ].filter(Boolean);
+  }, [driveInfo]);
+
+  const [activeUrlIndex, setActiveUrlIndex] = useState(0);
+
+  // Reset img state when drive url changes
   React.useEffect(() => {
     setImgError(false);
+    setActiveUrlIndex(0);
   }, [formDriveUrl]);
+
+  const handleImageError = () => {
+    if (activeUrlIndex < candidateUrls.length - 1) {
+      setActiveUrlIndex((prev) => prev + 1);
+    } else {
+      setImgError(true);
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -111,11 +130,35 @@ export default function Settings({
             className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
           />
 
+          {/* Folder Warning if user pasted a /folders/ link */}
+          {driveInfo.isFolder && (
+            <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs space-y-2 animate-fadeIn">
+              <div className="flex items-center gap-2 font-bold text-amber-200">
+                <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+                <span>Google Drive Folder Link Detected</span>
+              </div>
+              <p className="leading-relaxed text-slate-300">
+                You pasted a link to an entire <strong>folder</strong>. Because Google Drive folders contain multiple files, you need to provide the link to the <strong>individual photograph file</strong> of your sister.
+              </p>
+              <div className="bg-slate-950/90 p-2.5 rounded-lg border border-amber-500/20 text-[11px] space-y-1.5 text-slate-300">
+                <p className="font-semibold text-white">How to get the photo link:</p>
+                <ol className="list-decimal list-inside space-y-1 pl-0.5 text-slate-300">
+                  <li>Open the folder in Google Drive.</li>
+                  <li>Right-click on the <strong>specific photo of your sister</strong>.</li>
+                  <li>Click <strong>Share &gt; Copy link</strong> and paste it here.</li>
+                </ol>
+                <p className="text-emerald-400 font-mono text-[10px] pt-1">
+                  Correct format: https://drive.google.com/file/d/FILE_ID/view...
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Drive Help info */}
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1">
             <p className="font-semibold text-slate-300 flex items-center gap-1">
               <HelpCircle className="w-3.5 h-3.5 text-emerald-400" />
-              <span>How to get the Google Drive link:</span>
+              <span>How to get the single photo link:</span>
             </p>
             <ol className="list-decimal list-inside space-y-0.5 text-slate-400 pl-1 leading-relaxed">
               <li>Open Google Drive and right-click your sister's photo.</li>
@@ -126,7 +169,7 @@ export default function Settings({
           </div>
 
           {/* Live Preview Container if URL provided */}
-          {formDriveUrl && (
+          {formDriveUrl && !driveInfo.isFolder && (
             <div className="pt-2 border-t border-slate-800 space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span className="font-medium">Live Preview:</span>
@@ -135,18 +178,18 @@ export default function Settings({
                 )}
               </div>
 
-              <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center h-44">
-                {!imgError ? (
+              <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center h-48">
+                {!imgError && candidateUrls.length > 0 ? (
                   <img
-                    src={driveInfo.previewUrl}
+                    src={candidateUrls[activeUrlIndex]}
                     alt="Drive Preview"
-                    onError={() => setImgError(true)}
+                    onError={handleImageError}
                     className="h-full w-full object-cover rounded-xl"
                   />
                 ) : (
                   <div className="p-3 text-center text-xs text-amber-400 space-y-1">
                     <AlertCircle className="w-5 h-5 mx-auto" />
-                    <span>Unable to load image directly. Check that "Anyone with the link" is enabled on Drive.</span>
+                    <span>Unable to load image directly. Check that "Anyone with the link" is enabled on the photo file.</span>
                   </div>
                 )}
               </div>
