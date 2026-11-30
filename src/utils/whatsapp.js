@@ -1,0 +1,143 @@
+/**
+ * Extracts Google Drive File ID from URL or ID string
+ */
+export function extractDriveFileId(input) {
+  if (!input) return null;
+  const trimmed = input.trim();
+
+  // Pattern matches:
+  // - https://drive.google.com/file/d/FILE_ID/...
+  // - https://drive.google.com/open?id=FILE_ID
+  // - https://drive.google.com/uc?id=FILE_ID
+  // - https://lh3.googleusercontent.com/d/FILE_ID
+  const patterns = [
+    /\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /[?&]id=([a-zA-Z0-9_-]+)/,
+    /\/d\/([a-zA-Z0-9_-]+)/,
+  ];
+
+  for (const pattern of patterns) {
+    const match = trimmed.match(pattern);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+
+  // If input itself is an ID (alphanumeric, dashes, underscores, length > 15)
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
+}
+
+/**
+ * Returns optimized preview URL for Google Drive image
+ */
+export function getDriveImageUrls(input) {
+  const fileId = extractDriveFileId(input);
+  if (!fileId) {
+    return {
+      fileId: null,
+      previewUrl: input || null,
+      downloadUrl: input || null,
+      directUrl: input || null,
+    };
+  }
+
+  return {
+    fileId,
+    previewUrl: `https://lh3.googleusercontent.com/d/${fileId}`,
+    fallbackPreviewUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`,
+    downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
+    viewUrl: `https://drive.google.com/file/d/${fileId}/view?usp=sharing`,
+  };
+}
+
+/**
+ * Generates official WhatsApp click-to-chat link
+ * Format: https://wa.me/COUNTRYCODEPHONENUMBER?text=ENCODED_MESSAGE
+ */
+export function generateWhatsAppUrl(fullNumber, message) {
+  const cleanNumber = fullNumber.replace(/[^\d]/g, '');
+  const encodedText = encodeURIComponent(message || '');
+  return `https://wa.me/${cleanNumber}?text=${encodedText}`;
+}
+
+/**
+ * Downloads image directly to device via blob or direct link
+ */
+export async function downloadImage(url, filename = 'sister-biodata-photo.jpg') {
+  try {
+    const response = await fetch(url, { mode: 'cors' });
+    if (response.ok) {
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
+      return { success: true };
+    }
+  } catch {
+    // CORS or network fallback: direct anchor download or new tab
+  }
+
+  // Fallback: Open download in new tab
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  return { success: true, fallback: true };
+}
+
+/**
+ * Triggers Web Share API if supported by the browser (mobile Android Chrome etc.)
+ */
+export async function shareImageOrBiodata({ title, text, imageUrl }) {
+  if (!navigator.share) {
+    return { supported: false, error: 'Web Share API not supported on this browser' };
+  }
+
+  try {
+    // Try to fetch image blob to share actual file if possible
+    if (imageUrl && navigator.canShare) {
+      try {
+        const response = await fetch(imageUrl, { mode: 'cors' });
+        if (response.ok) {
+          const blob = await response.blob();
+          const file = new File([blob], 'photograph.jpg', { type: blob.type || 'image/jpeg' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              title,
+              text,
+              files: [file],
+            });
+            return { supported: true, shared: true };
+          }
+        }
+      } catch {
+        // Fall back to sharing text + url
+      }
+    }
+
+    // Fallback: share text
+    await navigator.share({
+      title,
+      text,
+    });
+    return { supported: true, shared: true };
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      return { supported: true, cancelled: true };
+    }
+    return { supported: true, error: err.message };
+  }
+}
