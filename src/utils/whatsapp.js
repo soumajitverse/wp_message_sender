@@ -118,41 +118,59 @@ export async function downloadImage(url, filename = 'sister-biodata-photo.jpg') 
 }
 
 /**
- * Triggers Web Share API if supported by the browser (mobile Android Chrome etc.)
+ * Triggers Web Share API to share the actual photo file along with the biodata text.
+ * When WhatsApp is selected from the Android share tray, both the image and text are attached!
  */
-export async function shareImageOrBiodata({ title, text, imageUrl }) {
+export async function shareImageOrBiodata({ title, text, imageUrls }) {
   if (!navigator.share) {
     return { supported: false, error: 'Web Share API not supported on this browser' };
   }
 
-  try {
-    // Try to fetch image blob to share actual file if possible
-    if (imageUrl && navigator.canShare) {
-      try {
-        const response = await fetch(imageUrl, { mode: 'cors' });
-        if (response.ok) {
-          const blob = await response.blob();
-          const file = new File([blob], 'photograph.jpg', { type: blob.type || 'image/jpeg' });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({
-              title,
-              text,
-              files: [file],
-            });
-            return { supported: true, shared: true };
-          }
+  // Normalize candidate URLs
+  const urls = Array.isArray(imageUrls)
+    ? imageUrls
+    : (imageUrls ? [imageUrls] : []);
+
+  let file = null;
+
+  // Attempt to fetch image blob across candidate URLs
+  for (const url of urls) {
+    if (!url) continue;
+    try {
+      const response = await fetch(url, { mode: 'cors' });
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.size > 0) {
+          const mimeType = blob.type && blob.type.startsWith('image/')
+            ? blob.type
+            : 'image/jpeg';
+          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+          file = new File([blob], `biodata-photo.${ext}`, { type: mimeType });
+          break;
         }
-      } catch {
-        // Fall back to sharing text + url
       }
+    } catch {
+      // Continue to next URL candidate
+    }
+  }
+
+  try {
+    // 1. Try sharing File + Text (Supported on Android Chrome/Edge)
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        title: title || "Sister's Matrimonial Biodata",
+        text,
+        files: [file],
+      });
+      return { supported: true, shared: true, attachedFile: true };
     }
 
-    // Fallback: share text
+    // 2. Fallback: Share Text only
     await navigator.share({
-      title,
+      title: title || "Sister's Matrimonial Biodata",
       text,
     });
-    return { supported: true, shared: true };
+    return { supported: true, shared: true, attachedFile: false };
   } catch (err) {
     if (err.name === 'AbortError') {
       return { supported: true, cancelled: true };

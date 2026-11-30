@@ -87,22 +87,50 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
     }
   };
 
-  const handleShareImage = async () => {
-    const res = await shareImageOrBiodata({
-      title: "Sister's Matrimonial Biodata",
-      text: tempBiodata,
-      imageUrl: driveInfo.previewUrl,
-    });
+  const [isSharing, setIsSharing] = useState(false);
 
-    if (res.supported && res.shared) {
-      showNotice('Shared successfully!');
-    } else if (res.supported && res.cancelled) {
-      // User dismissed share sheet
-    } else {
-      showNotice('Web Share not supported; image downloaded instead.', 'info');
-      handleDownloadImage();
+  // Method 1: Share Photo + Biodata directly to WhatsApp via Web Share API
+  const handleShareToWhatsApp = async () => {
+    setIsSharing(true);
+    try {
+      // If phone number entered, copy it to clipboard for convenience
+      if (phoneValidation.isValid && navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(phoneValidation.fullNumber);
+          showNotice(`Number +${phoneValidation.fullNumber} copied! Choose WhatsApp to share.`);
+        } catch {
+          // Clipboard write optional
+        }
+      }
+
+      const res = await shareImageOrBiodata({
+        title: "Sister's Matrimonial Biodata",
+        text: tempBiodata,
+        imageUrls: candidateUrls,
+      });
+
+      if (res.shared) {
+        showNotice(
+          res.attachedFile
+            ? 'Photograph and biodata loaded together into WhatsApp!'
+            : 'Biodata shared to WhatsApp!'
+        );
+      } else if (res.cancelled) {
+        // User closed share sheet
+      } else {
+        // Web Share not supported (e.g. desktop), fallback to wa.me + download photo
+        showNotice('Web Share not supported on this device. Opening chat link & downloading photo...', 'info');
+        handleDownloadImage();
+        handleOpenWhatsApp();
+      }
+    } catch {
+      handleOpenWhatsApp();
+    } finally {
+      setIsSharing(false);
     }
   };
+
+  const handleShareImage = handleShareToWhatsApp;
 
   // Open WhatsApp
   const handleOpenWhatsApp = () => {
@@ -340,27 +368,39 @@ export default function Home({ biodata, driveUrl, countryCode, onNavigateSetting
         )}
       </div>
 
-      {/* 4. Primary Send Action: Prominent Green "Open WhatsApp" Button */}
-      <div className="space-y-2 pt-1">
+      {/* 4. Action Buttons */}
+      <div className="space-y-2.5 pt-1">
+        {/* Primary Method 1: Share to WhatsApp with Photo Attached */}
+        <button
+          type="button"
+          onClick={handleShareToWhatsApp}
+          disabled={isSharing}
+          className="w-full py-4 px-5 rounded-2xl flex items-center justify-center gap-2.5 font-bold text-base shadow-lg transition-all active:scale-[0.98] bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white shadow-emerald-950/40 cursor-pointer"
+        >
+          <Share2 className="w-5 h-5 shrink-0" />
+          <span>{isSharing ? 'Attaching Photograph...' : 'Share to WhatsApp (Photo + Biodata)'}</span>
+        </button>
+
+        {/* Secondary: Open WhatsApp Chat directly via wa.me (Text only) */}
         <button
           type="button"
           onClick={handleOpenWhatsApp}
           disabled={!phoneValidation.isValid}
-          className={`w-full py-4 px-5 rounded-2xl flex items-center justify-center gap-2.5 font-bold text-base shadow-lg transition-all active:scale-[0.98] ${
+          className={`w-full py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-semibold text-xs transition border active:scale-[0.98] ${
             phoneValidation.isValid
-              ? 'bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white shadow-emerald-950/40 cursor-pointer'
-              : 'bg-slate-800 text-slate-500 border border-slate-700/50 cursor-not-allowed shadow-none'
+              ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+              : 'bg-slate-900/40 text-slate-600 border-slate-800/60 cursor-not-allowed'
           }`}
         >
-          <ExternalLink className="w-5 h-5 shrink-0" />
-          <span>Open WhatsApp</span>
+          <ExternalLink className="w-4 h-4 shrink-0 text-emerald-400" />
+          <span>Open Direct Chat Link ({phoneValidation.formattedNumber || 'Enter Number'})</span>
         </button>
 
         {/* Workflow guidance hint */}
         <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
           <Info className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <p className="leading-normal">
-            Tapping <strong className="text-slate-200">Open WhatsApp</strong> launches WhatsApp with the recipient's chat and pre-filled biodata. Then attach the downloaded photo and hit send!
+            <strong className="text-slate-200">Share to WhatsApp</strong> attaches the actual photo file along with the biodata text directly in the WhatsApp message on your Android phone.
           </p>
         </div>
       </div>
